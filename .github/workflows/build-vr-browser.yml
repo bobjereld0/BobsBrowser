@@ -1,0 +1,163 @@
+name: Build VR Browser
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/build-vr-browser.yml"]
+
+permissions:
+  contents: write
+
+env:
+  WOLVIC_COMMIT: 369342fd397be45e6def3015bb7ef6fc9f44835f
+  UBO_VERSION: "1.78.2"
+  UBO_SHA256: 8e2ab7a53250b3543318fe5bf98c5017333296b5d24d6070add67142818d10fe
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Get Wolvic source
+        run: |
+          git init -q wolvic
+          cd wolvic
+          git remote add origin https://github.com/Igalia/wolvic.git
+          git fetch -q --depth 1 origin "$WOLVIC_COMMIT"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1
+
+      - name: Add uBlock Origin
+        run: |
+          curl -fsSL -o ubo.xpi "https://github.com/gorhill/uBlock/releases/download/$UBO_VERSION/uBlock0_$UBO_VERSION.firefox.signed.xpi"
+          echo "$UBO_SHA256  ubo.xpi" | sha256sum -c -
+          unzip -q ubo.xpi -d wolvic/app/src/main/assets/extensions/ublock
+
+      - name: Apply custom changes
+        run: |
+          cat > patch.py <<'PY'
+          import json, pathlib, re
+
+          root = pathlib.Path("wolvic")
+          java = "app/src/common/shared/com/igalia/wolvic/"
+
+          def replace(path, old, new):
+              p = root / path
+              text = p.read_text()
+              if text.count(old) != 1:
+                  raise SystemExit(f"{path}: expected 1 match, found {text.count(old)}: {old!r}")
+              p.write_text(text.replace(old, new))
+
+          replace("app/build.gradle", '"-DVR_SDK_EXTRA_LIB=ovrplatform-lib", ', '')
+          p = root / "app/CMakeLists.txt"
+          text, n = re.subn(
+              r"add_custom_command\(TARGET native-lib POST_BUILD\s+COMMAND[^)]*?libovrplatformloader\.so\s*\)",
+              "", p.read_text())
+          if n != 1:
+              raise SystemExit("could not remove the Meta SDK copy step")
+          p.write_text(text)
+
+          replace("app/build.gradle", "        noCompress 'bin'\n",
+                  "        noCompress 'bin'\n"
+                  "        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'\n")
+
+          replace(java + "browser/engine/SessionStore.java",
+                  'new Pair<>("icons@mozac.org", "resource://android/assets/extensions/browser-icons/")',
+                  'new Pair<>("icons@mozac.org", "resource://android/assets/extensions/browser-icons/"),\n'
+                  '            new Pair<>("uBlock0@raymondhill.net", "resource://android/assets/extensions/ublock/"),\n'
+                  '            new Pair<>("fullscreen-helper@vrbrowser", "resource://android/assets/extensions/fullscreen_helper/")')
+
+          replace(java + "ui/widgets/menus/HamburgerMenuWidget.java",
+                  'if (extension.getUrl().startsWith("resource://android")) {',
+                  'if (extension.getUrl().startsWith("resource://android")\n'
+                  '                                && !"uBlock0@raymondhill.net".equals(extension.getId())) {')
+
+          replace(java + "browser/extensions/BuiltinExtension.java",
+                  'Log.i(LOGTAG, extensionId + " Web Extension successfully installed");',
+                  'Log.i(LOGTAG, extensionId + " Web Extension successfully installed");\n'
+                  '            if ("uBlock0@raymondhill.net".equals(extensionId)) {\n'
+                  '                runtime.setAllowedInPrivateBrowsing(webExtension, true, updated -> null, error -> null);\n'
+                  '            }')
+
+          helper = root / "app/src/main/assets/extensions/fullscreen_helper"
+          helper.mkdir()
+          (helper / "manifest.json").write_text(json.dumps({
+              "manifest_version": 2,
+              "name": "Fullscreen Helper",
+              "version": "1.0",
+              "browser_specific_settings": {"gecko": {"id": "fullscreen-helper@vrbrowser"}},
+              "content_scripts": [{
+                  "matches": ["*://*/*"],
+                  "js": ["content.js"],
+                  "run_at": "document_start",
+                  "all_frames": True
+              }]
+          }))
+          (helper / "content.js").write_text(
+              'const allow = frame => frame.setAttribute("allowfullscreen", "");\n'
+              'new MutationObserver(records => {\n'
+              '  for (const record of records) {\n'
+              '    for (const node of record.addedNodes) {\n'
+              '      if (node.nodeType !== 1) continue;\n'
+              '      if (node.tagName === "IFRAME") allow(node);\n'
+              '      node.querySelectorAll("iframe").forEach(allow);\n'
+              '    }\n'
+              '  }\n'
+              '}).observe(document, { childList: true, subtree: true });\n')
+
+          p = root / "app/src/main/assets/extensions/ublock/assets/assets.json"
+          assets = json.loads(p.read_text())
+          for name in ["curben-phishing", "adguard-spyware-url", "fanboy-cookiemonster",
+                       "ublock-cookies-easylist", "easylist-notifications", "ublock-annoyances"]:
+              del assets[name]["off"]
+          p.write_text(json.dumps(assets, indent="\t"))
+
+          replace(java + "search/SearchEngineWrapper.kt",
+                  "        if (newSearchEngine == null) {\n"
+                  "            newSearchEngine = mSearchEnginesMap!![mBrowserStore.state.search.regionDefaultSearchEngineId]",
+                  "        if (newSearchEngine == null) {\n"
+                  '            newSearchEngine = mSearchEnginesMap!!.values.find { it.name == "DuckDuckGo" }\n'
+                  "        }\n\n"
+                  "        if (newSearchEngine == null) {\n"
+                  "            newSearchEngine = mSearchEnginesMap!![mBrowserStore.state.search.regionDefaultSearchEngineId]")
+          replace("app/build.gradle", '"https://wolvic.com/start"', '"https://duckduckgo.com"')
+
+          replace("app/build.gradle", 'buildConfigField "String", "AMO_COLLECTION", "\\"fxr\\""',
+                  'buildConfigField "String", "AMO_COLLECTION", "\\"\\""')
+
+          (root / "user.properties").write_text("useDebugSigningOnRelease=true\n")
+          print("All changes applied")
+          PY
+          python3 patch.py
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK
+        working-directory: wolvic
+        run: ./gradlew assembleOculusvrArm64GeckoGenericRelease
+
+      - name: Check uBlock is inside the APK
+        run: |
+          apk=$(find wolvic/app/build/outputs/apk -name '*.apk' | head -1)
+          test -n "$apk"
+          unzip -l "$apk" > contents.txt
+          grep -q 'assets/extensions/ublock/manifest.json' contents.txt
+          grep -q 'assets/extensions/ublock/_locales/en/messages.json' contents.txt
+          mkdir out
+          cp "$apk" out/vr-browser-quest.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vr-browser-quest
+          path: out/vr-browser-quest.apk
+
+      - name: Publish APK download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-$GITHUB_RUN_NUMBER" out/vr-browser-quest.apk --repo "$GITHUB_REPOSITORY" --title "VR Browser build $GITHUB_RUN_NUMBER" --notes "Built from Wolvic (MPL 2.0, https://github.com/Igalia/wolvic/tree/$WOLVIC_COMMIT) and uBlock Origin $UBO_VERSION (GPL 3.0, https://github.com/gorhill/uBlock/tree/$UBO_VERSION). The changes are in .github/workflows/build-vr-browser.yml."
