@@ -191,12 +191,12 @@ jobs:
                   'autoEnter.set(projection.endsWith("_auto"));', 'autoEnter.set(false);')
 
           replace("app/build.gradle", "resValue 'string', 'app_name', 'Wolvic'\n",
-                  "resValue 'string', 'app_name', 'Bobs Browser'\n")
+                  "resValue 'string', 'app_name', \"Bob\\\\'s Browser\"\n")
 
           def rename(match):
               if "privacy" in match.group(2) or "terms" in match.group(2):
                   return match.group(0)
-              return match.group(1) + re.sub(r"(?<![\w./@-])Wolvic(?!\w|\.com)", "Bobs Browser", match.group(3)) + match.group(4)
+              return match.group(1) + re.sub(r"(?<![\w./@-])Wolvic(?!\w|\.com)", r"Bob\\'s Browser", match.group(3)) + match.group(4)
 
           for p in (root / "app/src/main/res").glob("values*/*.xml"):
               p.write_text(re.sub(r'(<string name="([^"]+)"[^>]*(?<!/)>)(.*?)(</string>)', rename, p.read_text(), flags=re.S))
@@ -398,7 +398,7 @@ jobs:
           aapt=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
           "$aapt" dump badging "$apk" > badging.txt
           grep -q "package: name='io.github.bobjereld0.bobsbrowser'" badging.txt
-          grep -q "application-label:'Bobs Browser'" badging.txt
+          grep -q "application-label:'Bob.*s Browser'" badging.txt
           grep -q "android.permission.WAKE_LOCK" badging.txt
           ! grep -q 'assets/cubemap/' contents.txt
           grep -q 'assets/extensions/ublock/manifest.json' contents.txt
