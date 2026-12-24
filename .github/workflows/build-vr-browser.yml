@@ -126,6 +126,154 @@ jobs:
           replace("app/build.gradle", 'buildConfigField "String", "AMO_COLLECTION", "\\"fxr\\""',
                   'buildConfigField "String", "AMO_COLLECTION", "\\"\\""')
 
+          world = "app/src/main/cpp/BrowserWorld.cpp"
+
+          replace(world, "  std::optional<float> windowMoveLastExtension;\n",
+                  "  std::optional<float> windowMoveLastExtension;\n"
+                  "  std::optional<int32_t> gripMoveController;\n")
+
+          replace(world,
+                  "    if (!controller.enabled || (controller.index < 0)) {\n      if (controller.widget) {\n",
+                  "    if (!controller.enabled || (controller.index < 0)) {\n"
+                  "      if (gripMoveController && *gripMoveController == controller.index) {\n"
+                  "        gripMoveController.reset();\n"
+                  "        lockMode = LockMode::NO_LOCK;\n"
+                  "      }\n"
+                  "      if (controller.widget) {\n")
+
+          replace(world, "    if (controller.focused && movingWidget && movingWidget->IsMoving(controller.index)) {\n",
+                  "    const bool gripPressed = controller.buttonState & ControllerDelegate::BUTTON_SQUEEZE;\n"
+                  "    const bool gripWasPressed = controller.lastButtonState & ControllerDelegate::BUTTON_SQUEEZE;\n"
+                  "    if (gripPressed && !gripWasPressed && lockMode == LockMode::NO_LOCK && (hitWidget || vrVideo != nullptr)) {\n"
+                  "      ChangeControllerFocus(controller);\n"
+                  "      gripMoveController = controller.index;\n"
+                  "      lockMode = LockMode::CONTROLLER;\n"
+                  "    }\n"
+                  "    if (gripMoveController && *gripMoveController == controller.index) {\n"
+                  "      if (gripPressed && lockMode == LockMode::CONTROLLER) {\n"
+                  "        if (controller.scrollDeltaY > 0.3f) {\n"
+                  "          VRBrowser::MoveWindowDistance(0.004f);\n"
+                  "        } else if (controller.scrollDeltaY < -0.3f) {\n"
+                  "          VRBrowser::MoveWindowDistance(-0.004f);\n"
+                  "        }\n"
+                  "        controller.scrollDeltaX = 0.0f;\n"
+                  "        controller.scrollDeltaY = 0.0f;\n"
+                  "      } else {\n"
+                  "        gripMoveController.reset();\n"
+                  "        lockMode = LockMode::NO_LOCK;\n"
+                  "      }\n"
+                  "    }\n\n"
+                  "    if (controller.focused && movingWidget && movingWidget->IsMoving(controller.index)) {\n")
+
+          dimens = "app/src/main/res/values/dimen.xml"
+          for name, old, new in [
+                  ("window_world_width", "4.0", "2.4"), ("window_world_y", "0.35", "0.15"),
+                  ("window_world_z_min", "-4.2", "-1.5"), ("window_world_z_max", "-7.2", "-5.0"),
+                  ("keyboard_world_width", "3.25", "1.7"), ("keyboard_world_extra_row_width", "3.43", "1.8"),
+                  ("keyboard_x", "-0.15", "-0.08"), ("keyboard_y", "-0.45", "-0.3"),
+                  ("keyboard_y_extra_row", "-0.72", "-0.45"), ("keyboard_z", "-2.5", "-1.2"),
+                  ("settings_world_y", "1.6", "0.9"), ("settings_world_z", "-2.0", "-1.2"),
+                  ("tray_world_y", "0.25", "0.1"), ("tray_world_z", "-2.5", "-1.3"),
+                  ("tray_world_width", "1.4", "0.8"), ("url_bar_popup_world_width", "4", "2.4")]:
+              p = root / dimens
+              text, n = re.subn(rf'(name="{name}"[^>]*>){re.escape(old)}<', rf'\g<1>{new}<', p.read_text())
+              if n != 1:
+                  raise SystemExit(f"dimension {name} not changed")
+              p.write_text(text)
+
+          replace(java + "ui/widgets/menus/VideoProjectionMenuWidget.java",
+                  'autoEnter.set(projection.endsWith("_auto"));', 'autoEnter.set(false);')
+
+          replace("app/build.gradle", "resValue 'string', 'app_name', 'Wolvic'\n",
+                  "resValue 'string', 'app_name', 'Bobs Browser'\n")
+
+          def rename(match):
+              if "privacy" in match.group(2) or "terms" in match.group(2):
+                  return match.group(0)
+              return match.group(1) + re.sub(r"(?<![\w./@-])Wolvic(?!\w|\.com)", "Bobs Browser", match.group(3)) + match.group(4)
+
+          for p in (root / "app/src/main/res").glob("values*/*.xml"):
+              p.write_text(re.sub(r'(<string name="([^"]+)"[^>]*(?<!/)>)(.*?)(</string>)', rename, p.read_text(), flags=re.S))
+
+          replace("app/src/main/res/values/non_L10n.xml",
+                  '<string name="home_page_url" translatable="false">https://wolvic.com/</string>',
+                  '<string name="home_page_url" translatable="false">https://duckduckgo.com</string>')
+
+          store = java + "browser/SettingsStore.java"
+          for method, value in [("isTelemetryEnabled", "false"), ("isWhatsNewDisplayed", "true"),
+                                ("isTermsServiceAccepted", "true"), ("isPrivacyPolicyAccepted", "true")]:
+              replace(store, f"public boolean {method}() {{\n",
+                      f"public boolean {method}() {{\n        if (true) return {value};\n")
+
+          found = 0
+          for p in (root / java).rglob("SettingsViewModel.*"):
+              text, n = re.subn(r"(void setProps\([^)]*\)\s*\{\n)", r"\1        if (true) return;\n", p.read_text())
+              p.write_text(text)
+              found += n
+          if found != 1:
+              raise SystemExit(f"setProps: expected 1 match, found {found}")
+
+          layout = "app/src/main/res/layout/settings.xml"
+          replace(layout, 'app:visibleGone="@{DeviceType.getStoreType() != DeviceType.StoreType.MAINLAND_CHINA}" />\n',
+                  'app:visibleGone="@{false}" />\n') if (root / layout).read_text().count('app:visibleGone="@{DeviceType.getStoreType() != DeviceType.StoreType.MAINLAND_CHINA}" />\n') == 1 else None
+          for button in ["whatsNewButton", "helpButton"]:
+              replace(layout, f'android:id="@+id/{button}"\n',
+                      f'android:id="@+id/{button}"\n            android:visibility="gone"\n')
+          p = root / layout
+          text, n = re.subn(r'(android:id="@\+id/fxaButton".*?app:visibleGone=")[^"]*"', r'\g<1>@{false}"',
+                            p.read_text(), flags=re.S)
+          if n != 1:
+              raise SystemExit("could not hide the account button")
+          p.write_text(text)
+
+          (helper / "manifest.json").write_text(json.dumps({
+              "manifest_version": 2,
+              "name": "Fullscreen Helper",
+              "version": "1.1",
+              "browser_specific_settings": {"gecko": {"id": "fullscreen-helper@vrbrowser"}},
+              "content_scripts": [{
+                  "matches": ["*://*/*"],
+                  "js": ["content.js", "images.js"],
+                  "css": ["images.css"],
+                  "run_at": "document_start",
+                  "all_frames": True
+              }]
+          }))
+          (helper / "images.css").write_text(
+              "img:fullscreen { object-fit: fill !important; width: 100% !important; height: 100% !important; }\n")
+          (helper / "images.js").write_text("""\
+          let target = null;
+          let button = null;
+          const show = image => {
+            if (!button) {
+              button = document.createElement("button");
+              button.textContent = "View in VR";
+              button.style.cssText = "position:fixed;z-index:2147483647;padding:8px 12px;border:0;border-radius:6px;background:#000;color:#fff;font:14px sans-serif;";
+              button.addEventListener("click", event => {
+                event.preventDefault();
+                event.stopPropagation();
+                button.remove();
+                if (target) target.requestFullscreen();
+              });
+            }
+            target = image;
+            const box = image.getBoundingClientRect();
+            button.style.left = Math.max(box.left, 0) + 8 + "px";
+            button.style.top = Math.max(box.top, 0) + 8 + "px";
+            document.documentElement.appendChild(button);
+          };
+          document.addEventListener("mouseover", event => {
+            const element = event.target;
+            if (button && element === button) return;
+            if (!document.fullscreenElement && element.tagName === "IMG" && element.width >= 250 && element.height >= 150) {
+              show(element);
+            } else if (button) {
+              button.remove();
+            }
+          }, true);
+          document.addEventListener("scroll", () => button && button.remove(), true);
+          """)
+
           (root / "user.properties").write_text("useDebugSigningOnRelease=true\n")
           print("All changes applied")
           PY
@@ -137,6 +285,11 @@ jobs:
           java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: signing-key-v1
 
       - name: Build APK
         working-directory: wolvic
