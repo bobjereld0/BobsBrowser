@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [".github/workflows/build-vr-browser.yml"]
+    paths: [".github/workflows/build-vr-browser.yml", "overlay/**"]
 
 permissions:
   contents: write
@@ -19,6 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: browser
+
       - name: Get Wolvic source
         run: |
           git init -q wolvic
@@ -37,7 +41,7 @@ jobs:
       - name: Apply custom changes
         run: |
           cat > patch.py <<'PY'
-          import json, pathlib, re
+          import json, pathlib, re, shutil
 
           root = pathlib.Path("wolvic")
           java = "app/src/common/shared/com/igalia/wolvic/"
@@ -274,6 +278,44 @@ jobs:
           document.addEventListener("scroll", () => button && button.remove(), true);
           """)
 
+          # A new package id: the headset shows the store name for com.igalia.wolvic.
+          replace("app/build.gradle", 'applicationId = "com.igalia.wolvic"\n        minSdk = 26',
+                  'applicationId = "io.github.bobjereld0.bobsbrowser"\n        minSdk = 26')
+
+          # Gecko takes a wake lock while media plays.
+          replace("app/src/main/AndroidManifest.xml",
+                  '<uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove"/>',
+                  '<uses-permission android:name="android.permission.WAKE_LOCK"/>')
+
+          # Passthrough by default, no built-in panoramas, and the user's own if they add one.
+          shutil.copytree("browser/overlay", root, dirs_exist_ok=True)
+          for folder in ["app/src/main/assets/cubemap", "app/src/oculusvr/assets/cubemap"]:
+              shutil.rmtree(root / folder)
+
+          p = root / "app/src/main/res/values/options_values.xml"
+          text = p.read_text()
+          for name, item in [("developer_options_environments", "@string/developer_options_env_void"),
+                             ("developer_options_environments_values", "void"),
+                             ("developer_options_environments_images", "@color/black")]:
+              text, n = re.subn(rf'(<((?:string-)?array) name="{name}"[^>]*>).*?(</\2>)',
+                                rf'\g<1><item>{item}</item>\g<3>', text, flags=re.S)
+              if n != 1:
+                  raise SystemExit(f"{name} not changed")
+          p.write_text(text)
+
+          settings = java + "browser/SettingsStore.java"
+          replace(settings, 'ENV_DEFAULT = "cyberpunk";', 'ENV_DEFAULT = "void";')
+          replace(settings, "return DeviceType.getType() == DeviceType.LenovoA3 ||",
+                  "return DeviceType.isOculusBuild() || DeviceType.getType() == DeviceType.LenovoA3 ||")
+
+          replace(java + "utils/EnvironmentsManager.java",
+                  "        String environmentPath = null;\n",
+                  "        if (!EnvironmentUtils.isBuiltinEnvironment(mContext, envId)) {\n"
+                  "            String panorama = PanoramaEnvironment.getPath(mContext, envId);\n"
+                  "            return panorama != null ? panorama : EnvironmentUtils.getBuiltinEnvPath(SettingsStore.ENV_DEFAULT);\n"
+                  "        }\n"
+                  "        String environmentPath = null;\n")
+
           (root / "user.properties").write_text("useDebugSigningOnRelease=true\n")
           print("All changes applied")
           PY
@@ -300,6 +342,12 @@ jobs:
           apk=$(find wolvic/app/build/outputs/apk -name '*.apk' | head -1)
           test -n "$apk"
           unzip -l "$apk" > contents.txt
+          aapt=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          "$aapt" dump badging "$apk" > badging.txt
+          grep -q "package: name='io.github.bobjereld0.bobsbrowser'" badging.txt
+          grep -q "application-label:'Bobs Browser'" badging.txt
+          grep -q "android.permission.WAKE_LOCK" badging.txt
+          ! grep -q 'assets/cubemap/' contents.txt
           grep -q 'assets/extensions/ublock/manifest.json' contents.txt
           grep -q 'assets/extensions/ublock/_locales/en/messages.json' contents.txt
           mkdir out

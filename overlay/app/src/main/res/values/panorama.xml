@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panorama_choose_description" translatable="false">Use your own 360 panorama</string>
+    <string name="panorama_choose_button" translatable="false">Choose</string>
+    <string name="panorama_remove_description" translatable="false">Go back to passthrough</string>
+    <string name="panorama_remove_button" translatable="false">Remove</string>
+    <string name="panorama_picker_title" translatable="false">Choose a panorama</string>
+    <string name="panorama_picker_message" translatable="false">Images you downloaded in Bobs Browser. A 360 panorama is twice as wide as it is tall.</string>
+    <string name="panorama_error_title" translatable="false">Could not use that image</string>
+    <string name="panorama_error_message" translatable="false">Pick a JPG or PNG 360 panorama that is twice as wide as it is tall.</string>
+</resources>
