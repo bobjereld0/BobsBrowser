@@ -1,4 +1,6 @@
 import pathlib, re
+ICONS = ['ic_icon_media_seek_backward_10', 'ic_icon_media_play', 'ic_icon_media_seek_forward_30']
+PAUSE = 'ic_icon_media_pause'
 root = pathlib.Path("wolvic/app/src")
 def sub(path, pat, new, n=1, flags=re.S):
     p = root / path
@@ -46,3 +48,86 @@ sub(n, r"\(\) -> onWidgetUpdate\(mAttachedWindow\)\);",
             mWidgetManager.updateWidget(this);
             onWidgetUpdate(mAttachedWindow);
         });""")
+
+import json
+# Recentre (Meta button held): wait until the new space is live, then reset the layout.
+o = "openxr/cpp/DeviceDelegateOpenXR.cpp"
+sub(o, r"(bool reorientRequested \{ false \};)", r"\1\n  int reorientDelay { 0 };")
+sub(o, r"(m\.reorientRequested = true;)", r"\1\n        m.reorientDelay = 30;")
+sub(o, r"(if \(m\.reorientRequested && m\.renderMode == device::RenderMode::StandAlone)\)", r"\1 && --m.reorientDelay <= 0)")
+sub("main/cpp/BrowserWorld.cpp", r"(void BrowserWorld::OnReorient\(\) \{\n)", r"\1  m.widgetsYaw = vrb::Matrix::Identity();\n")
+
+# Top bar laid out like the URL bar: same width, same button size, groups at both ends.
+src = (root / x).read_text()
+status = re.search(r'<RelativeLayout\s+android:id="@\+id/status_bar".*?</RelativeLayout>', src, re.S).group(0)
+def button(i):
+    b = re.search(r'<com\.igalia\.wolvic\.ui\.views\.UIButton\s+android:id="@\+id/%s".*?/>' % i, src, re.S).group(0)
+    b = re.sub(r'style="[^"]*"', 'style="@style/trayButtonMiddleTheme"\n android:layout_width="@dimen/nav_button_size"\n android:layout_height="@dimen/nav_button_size"\n android:padding="@dimen/nav_button_padding"\n android:layout_marginEnd="@dimen/nav_button_margin"', b)
+    return b
+downloads = re.search(r'<RelativeLayout(?:(?!<RelativeLayout).)*?@\+id/downloadsButton.*?</RelativeLayout>', src, re.S).group(0)
+inner = button("downloadsButton")
+downloads = re.sub(r'<com\.igalia\.wolvic\.ui\.views\.UIButton\s+android:id="@\+id/downloadsButton".*?/>', lambda m: inner, downloads, flags=re.S)
+status = re.sub(r'\s*android:layout_(width|height|alignStart|alignEnd|marginTop|marginBottom)="[^"]*"', '', status)
+status = status.replace('@drawable/tray_background_top', '@drawable/main_button').replace('<RelativeLayout', '<RelativeLayout\n android:layout_width="0dp"\n android:layout_weight="1"\n android:layout_height="@dimen/nav_button_size"\n android:layout_marginStart="40dp"\n android:layout_marginEnd="40dp"', 1)
+head = src[:src.index("<RelativeLayout")]
+parts = [button("addwindowButton"), button("tabsButton"), button("privateButton"), status, button("bookmarksButton"), downloads, button("extensionsButton"), button("settingsButton")]
+(root / x).write_text(head + '<LinearLayout\n android:layout_width="match_parent"\n android:layout_height="match_parent"\n android:gravity="center_vertical"\n android:orientation="horizontal">\n' + "\n".join(parts) + '\n</LinearLayout>\n</layout>\n')
+sub(d, r'(name="tray_width">)[^<]*', r"\g<1>800dp")
+sub(d, r'(name="tray_height">)[^<]*', r"\g<1>64dp")
+sub(d, r'(name="tray_world_width"[^>]*>)[^<]*', r"\g<1>2.4")
+sub(t, r"aPlacement\.cylinder = false;", "aPlacement.cylinder = true;")
+
+# One fullscreen bar: separate X, then back / play / forward. Only the X leaves fullscreen.
+f = "main/res/layout/navigation_bar_fullscreen.xml"
+def media(i, icon):
+    return ('<com.igalia.wolvic.ui.views.UIButton\n android:id="@+id/%s"\n style="@style/fullScreenButtonTheme"\n android:src="@drawable/%s"\n app:privateMode="@{viewmodel.isPrivateSession}"/>\n' % (i, icon))
+sub(f, r'(android:id="@\+id/fullScreenExitButton"\s+)style="[^"]*"\s+android:src="@drawable/ic_icon_back"',
+    r'\1style="@style/headerBarButtonTheme"\n android:layout_marginEnd="24dp"\n android:src="@drawable/ic_icon_exit"')
+sub(f, r'(<com\.igalia\.wolvic\.ui\.views\.UIButton\s+android:id="@\+id/fullScreenResizeEnterButton")',
+    lambda m: media("fsBack", ICONS[0]) + media("fsPlay", ICONS[1]) + media("fsForward", ICONS[2]) + m.group(1))
+sub(n, r"mFullScreenBackHandler = \(\) -> \{.*?\};\s*(?=mVRVideoBackHandler = )", "mFullScreenBackHandler = () -> {};\n        ")
+sub(n, r"( *)(mBinding\.navigationBarFullscreen\.fullScreenResizeEnterButton\.setOnClickListener)",
+    r"""\1mBinding.navigationBarFullscreen.fsPlay.setOnClickListener(view -> {
+\1    com.igalia.wolvic.browser.Media video = fullscreenMedia();
+\1    if (video != null) { if (video.isPlaying()) video.pause(); else video.play(); }
+\1    updateMediaButtons();
+\1});
+\1mBinding.navigationBarFullscreen.fsBack.setOnClickListener(view -> seekBy(-10));
+\1mBinding.navigationBarFullscreen.fsForward.setOnClickListener(view -> seekBy(30));
+
+\1\2""")
+sub(n, r"( *)(private void enterFullScreenMode\(\) \{)",
+    r"""\1private com.igalia.wolvic.browser.Media fullscreenMedia() {
+\1    if (getSession() == null) return null;
+\1    com.igalia.wolvic.browser.Media video = getSession().getFullScreenVideo();
+\1    return video != null ? video : getSession().getActiveVideo();
+\1}
+
+\1private void seekBy(double seconds) {
+\1    com.igalia.wolvic.browser.Media video = fullscreenMedia();
+\1    if (video != null) video.seek(Math.max(0, video.getCurrentTime() + seconds));
+\1}
+
+\1private final Runnable mMediaButtonsUpdate = this::updateMediaButtons;
+
+\1private void updateMediaButtons() {
+\1    removeCallbacks(mMediaButtonsUpdate);
+\1    if (mAttachedWindow == null || !mAttachedWindow.isFullScreen()) return;
+\1    com.igalia.wolvic.browser.Media video = fullscreenMedia();
+\1    int visibility = video != null ? VISIBLE : GONE;
+\1    mBinding.navigationBarFullscreen.fsBack.setVisibility(visibility);
+\1    mBinding.navigationBarFullscreen.fsPlay.setVisibility(visibility);
+\1    mBinding.navigationBarFullscreen.fsForward.setVisibility(visibility);
+\1    if (video != null) mBinding.navigationBarFullscreen.fsPlay.setImageResource(video.isPlaying() ? R.drawable.PAUSE : R.drawable.PLAY);
+\1    postDelayed(mMediaButtonsUpdate, 500);
+\1}
+
+\1\2
+\1    postDelayed(mMediaButtonsUpdate, 300);""".replace("PAUSE", PAUSE).replace("PLAY", ICONS[1]))
+
+# Hide each site's own player controls; drop the in-page 360 / 3D button.
+h = root / "main/assets/extensions/fullscreen_helper"
+mf = json.loads((h / "manifest.json").read_text())
+mf["version"] = "1.3"
+mf["content_scripts"][0]["js"] = ["content.js"]
+(h / "manifest.json").write_text(json.dumps(mf))

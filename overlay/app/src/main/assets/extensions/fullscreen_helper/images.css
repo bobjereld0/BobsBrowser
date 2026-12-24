@@ -1,1 +1,7 @@
-img:fullscreen { width: 100% !important; height: 100% !important; }
+/* Fullscreen video and photos use the browser's own bar, so the site's player controls are hidden. */
+:fullscreen:has(video) *:not(video, source, track, iframe, [class*="caption"], [class*="caption"] *, :has(video, iframe)) {
+  visibility: hidden !important;
+}
+video:fullscreen, :fullscreen:has(video), :fullscreen:has(video) *, img:fullscreen {
+  pointer-events: none !important;
+}
