@@ -282,6 +282,64 @@ jobs:
                   "            mediaWidth = mFullScreenMedia == null ? 2880 : mAttachedWindow.getWindowWidth();\n"
                   "            mediaHeight = mFullScreenMedia == null ? 1440 : mAttachedWindow.getWindowHeight();\n")
 
+          # A fullscreen button that swaps passthrough or a panorama for plain black, until fullscreen ends.
+          activity = java + "VRBrowserActivity.java"
+          replace(activity, "    @Override\n    public void togglePassthrough() {\n",
+                  "    private boolean mBlackBackground;\n"
+                  "    private boolean mRestorePassthrough;\n\n"
+                  "    @Override\n"
+                  "    public void setBlackBackground(boolean black) {\n"
+                  "        if (black == mBlackBackground) {\n"
+                  "            return;\n"
+                  "        }\n"
+                  "        mBlackBackground = black;\n"
+                  "        if (black) {\n"
+                  "            mRestorePassthrough = mIsPassthroughEnabled;\n"
+                  "        }\n"
+                  "        if (mRestorePassthrough) {\n"
+                  "            togglePassthrough();\n"
+                  "        } else {\n"
+                  "            updateEnvironment();\n"
+                  "        }\n"
+                  "    }\n\n"
+                  "    @Override\n"
+                  "    public boolean isBlackBackground() {\n"
+                  "        return mBlackBackground;\n"
+                  "    }\n\n"
+                  "    @Override\n"
+                  "    public void togglePassthrough() {\n")
+          replace(activity, "    public String getActiveEnvironment() {\n",
+                  "    public String getActiveEnvironment() {\n"
+                  "        if (mBlackBackground) {\n"
+                  '            return "cubemap/void";\n'
+                  "        }\n")
+          replace(java + "ui/widgets/WidgetManagerDelegate.java", "    void togglePassthrough();\n",
+                  "    void togglePassthrough();\n"
+                  "    void setBlackBackground(boolean black);\n"
+                  "    boolean isBlackBackground();\n")
+          replace("app/src/main/res/layout/navigation_bar_fullscreen.xml",
+                  '            <com.igalia.wolvic.ui.views.UIButton\n                android:id="@+id/projectionButton"',
+                  '            <com.igalia.wolvic.ui.views.UIButton\n'
+                  '                android:id="@+id/blackBackgroundButton"\n'
+                  '                style="@style/fullScreenButtonTheme"\n'
+                  '                android:src="@drawable/ic_icon_black_background"\n'
+                  '                android:tooltipText="@string/black_background_tooltip"\n'
+                  '                app:privateMode="@{viewmodel.isPrivateSession}"/>\n\n'
+                  '            <com.igalia.wolvic.ui.views.UIButton\n                android:id="@+id/projectionButton"')
+          replace(nav, "        mBinding.navigationBarFullscreen.projectionButton.setOnClickListener(view -> {\n",
+                  "        mBinding.navigationBarFullscreen.blackBackgroundButton.setOnClickListener(view -> {\n"
+                  "            if (mAudio != null) {\n"
+                  "                mAudio.playSound(AudioEngine.Sound.CLICK);\n"
+                  "            }\n"
+                  "            closeFloatingMenus();\n"
+                  "            mWidgetManager.setBlackBackground(!mWidgetManager.isBlackBackground());\n"
+                  "            view.requestFocusFromTouch();\n"
+                  "        });\n\n"
+                  "        mBinding.navigationBarFullscreen.projectionButton.setOnClickListener(view -> {\n")
+          replace(nav, "        mWidgetPlacement = mBeforeFullscreenPlacement;\n",
+                  "        mWidgetManager.setBlackBackground(false);\n"
+                  "        mWidgetPlacement = mBeforeFullscreenPlacement;\n")
+
           # Passthrough by default, no built-in panoramas, and the user's own if they add one.
           shutil.copytree("browser/overlay", root, dirs_exist_ok=True)
           for folder in ["app/src/main/assets/cubemap", "app/src/oculusvr/assets/cubemap"]:
