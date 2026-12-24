@@ -374,7 +374,6 @@ jobs:
           print("All changes applied")
           PY
           python3 patch.py
-          python3 browser/patch_ui.py
 
       - uses: actions/setup-java@v4
         with:
