@@ -141,3 +141,79 @@ for name in [x, f]:
             continue
         if not (el.getAttribute("android:layout_width") and el.getAttribute("android:layout_height")):
             raise SystemExit(f"{name}: {el.tagName} {el.getAttribute('android:id')} has no size")
+
+# Top bar: the downloads slot gets the same size and spacing as its neighbours.
+def edit_downloads(m):
+    block = m.group(0).replace('android:layout_width="wrap_content"\n                android:layout_height="wrap_content"',
+        'android:layout_width="@dimen/nav_button_size"\n                android:layout_height="@dimen/nav_button_size"\n                android:layout_marginEnd="@dimen/nav_button_margin"\n                android:layout_gravity="center_vertical"', 1)
+    return block.replace('\n android:layout_marginEnd="@dimen/nav_button_margin"', '')
+sub(x, r'<RelativeLayout(?:(?!<RelativeLayout).)*?@\+id/downloadsButton.*?</RelativeLayout>', edit_downloads)
+sub(x, r'"40dp"(\s+android:layout_marginEnd=)"40dp"', r'"24dp"\1"24dp"')
+
+# Top bar follows the window: same depth, and it scales with it.
+sub(t, r"(public void updatePlacementTranslationZ\(\) \{).*?\n    \}", r"\1\n        getPlacement().translationZ = 0;\n    }")
+sub(t, r"(public void onWidgetUpdate\(Widget aWidget\) \{\n)", r"""\1        if (aWidget == mAttachedWindow && mAttachedWindow != null) {
+            float normal = WidgetPlacement.floatDimension(getContext(), R.dimen.window_world_width);
+            float target = Math.max(normal * 0.5f, Math.min(mAttachedWindow.getPlacement().worldWidth, normal * 1.5f));
+            mWidgetPlacement.worldWidth = target;
+            mWidgetPlacement.width = (int) (WidgetPlacement.dpDimension(getContext(), R.dimen.tray_width) * target / normal);
+            mWidgetManager.updateWidget(this);
+        }
+""")
+
+# One passthrough switch everywhere. With it off, fullscreen is plain black.
+a = "common/shared/com/igalia/wolvic/VRBrowserActivity.java"
+sub(a, r"(public void setBlackBackground\(boolean black\) \{\n).*?(\n    \}\n)", r"\1        mBlackBackground = black;\n        updateEnvironment();\2")
+sub(n, r"mWidgetManager\.setBlackBackground\(!mWidgetManager\.isBlackBackground\(\)\);", "mWidgetManager.togglePassthrough();")
+sub(n, r"(private void enterFullScreenMode\(\) \{\n)", r"\1        mWidgetManager.setBlackBackground(true);\n")
+sub(f, r'(android:id="@\+id/blackBackgroundButton"\s+)style="[^"]*"', r'\1style="@style/headerBarButtonTheme"\n                android:layout_marginStart="24dp"')
+
+# No 180 / 360 choices.
+sub(f, r'(android:id="@\+id/projectionButton")', r'\1\n                android:visibility="gone"')
+sub(n, r"\s*postDelayed\(\(\) -> \{\s*if \(mAttachedWindow != null && mAttachedWindow\.isFullScreen\(\) && !isInVRVideo\(\).*?\}, 800\);", "")
+
+# Timeline with the time under the pointer.
+sub(f, r'(android:id="@\+id/fsForward".*?/>\n)', r"""\1<SeekBar
+ android:id="@+id/fsSeek"
+ android:layout_width="200dp"
+ android:layout_height="40dp"
+ android:max="1000"/>
+<TextView
+ android:id="@+id/fsTime"
+ android:layout_width="90dp"
+ android:layout_height="40dp"
+ android:gravity="center"
+ android:textSize="12sp"
+ android:textColor="@color/fog"/>
+""")
+sub(n, r"(if \(video != null\) mBinding\.navigationBarFullscreen\.fsPlay\.setImageResource)", r"""mBinding.navigationBarFullscreen.fsSeek.setVisibility(visibility);
+        mBinding.navigationBarFullscreen.fsTime.setVisibility(visibility);
+        if (video != null && video.getDuration() > 0) {
+            android.widget.SeekBar bar = mBinding.navigationBarFullscreen.fsSeek;
+            if (!bar.isPressed()) bar.setProgress((int) (1000 * video.getCurrentTime() / video.getDuration()));
+            if (!bar.isHovered()) mBinding.navigationBarFullscreen.fsTime.setText(clock(video.getCurrentTime()) + " / " + clock(video.getDuration()));
+        }
+        \1""")
+sub(n, r"( *)(private void updateMediaButtons\(\) \{)", r"""\1private static String clock(double seconds) {
+\1    return android.text.format.DateUtils.formatElapsedTime((long) Math.max(0, seconds));
+\1}
+
+\1\2""")
+sub(n, r"( *)(mBinding\.navigationBarFullscreen\.fsBack\.setOnClickListener)", r"""\1mBinding.navigationBarFullscreen.fsSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+\1    @Override public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
+\1        com.igalia.wolvic.browser.Media video = fullscreenMedia();
+\1        if (fromUser && video != null) video.seek(video.getDuration() * progress / 1000);
+\1    }
+\1    @Override public void onStartTrackingTouch(android.widget.SeekBar bar) {}
+\1    @Override public void onStopTrackingTouch(android.widget.SeekBar bar) {}
+\1});
+\1mBinding.navigationBarFullscreen.fsSeek.setOnHoverListener((view, event) -> {
+\1    com.igalia.wolvic.browser.Media video = fullscreenMedia();
+\1    int width = view.getWidth() - view.getPaddingLeft() - view.getPaddingRight();
+\1    if (video != null && width > 0) {
+\1        double at = Math.max(0, Math.min(1, (event.getX() - view.getPaddingLeft()) / width));
+\1        mBinding.navigationBarFullscreen.fsTime.setText(clock(at * video.getDuration()));
+\1    }
+\1    return false;
+\1});
+\1\2""")
