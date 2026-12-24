@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [".github/workflows/build-vr-browser.yml", "overlay/**"]
+    paths: [".github/workflows/build-vr-browser.yml", "overlay/**", "patch_ui.py"]
 
 permissions:
   contents: write
@@ -99,7 +99,8 @@ jobs:
               }]
           }))
           (helper / "content.js").write_text(
-              'const allow = frame => frame.setAttribute("allowfullscreen", "");\n'
+              'const video = /youtube|youtu[.]be|vimeo|dailymotion|twitch|streamable|[/]embed[/]|player/i;\n'
+              'const allow = frame => { if (video.test(frame.src)) frame.setAttribute("allowfullscreen", ""); };\n'
               'new MutationObserver(records => {\n'
               '  for (const record of records) {\n'
               '    for (const node of record.addedNodes) {\n'
@@ -373,6 +374,7 @@ jobs:
           print("All changes applied")
           PY
           python3 patch.py
+          python3 browser/patch_ui.py
 
       - uses: actions/setup-java@v4
         with:
@@ -381,10 +383,13 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: signing-key-v1
+      - name: Restore signing key
+        env:
+          KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+        run: |
+          test -n "$KEYSTORE"
+          mkdir -p ~/.android
+          echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
 
       - name: Build APK
         working-directory: wolvic

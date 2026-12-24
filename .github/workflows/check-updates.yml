@@ -1,0 +1,26 @@
+name: Check for updates
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 12 * * 1"
+permissions:
+  contents: read
+  issues: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          have=$(sed -n 's/.*UBO_VERSION: "\(.*\)"/\1/p' .github/workflows/build-vr-browser.yml)
+          pin=$(sed -n 's/.*WOLVIC_COMMIT: //p' .github/workflows/build-vr-browser.yml)
+          ubo=$(gh api repos/gorhill/uBlock/releases/latest -q .tag_name)
+          ahead=$(gh api repos/Igalia/wolvic/compare/$pin...main -q .ahead_by)
+          title="Updates: uBlock $ubo, Wolvic $ahead commits ahead"
+          if [ "$ubo" != "$have" ] || [ "$ahead" -gt 0 ]; then
+            if [ -z "$(gh issue list --state open --search "$title in:title" --json number -q '.[]')" ]; then
+              gh issue create --title "$title" --body "Pinned: uBlock $have, Wolvic $pin."
+            fi
+          fi
