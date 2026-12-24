@@ -217,3 +217,11 @@ sub(n, r"( *)(mBinding\.navigationBarFullscreen\.fsBack\.setOnClickListener)", r
 \1    return false;
 \1});
 \1\2""")
+
+# Same gap between neighbours as the URL bar (nav_button_margin), with no extra padding at the end.
+sub(x, r'"24dp"(\s+android:layout_marginEnd=)"24dp"', r'"0dp"\1"@dimen/nav_button_margin"')
+sub(x, r'(android:id="@\+id/settingsButton"(?:(?!/>).)*?)\s*android:layout_marginEnd="@dimen/nav_button_margin"', r'\1')
+# Window to top bar matches window to URL bar: 35 plus the URL bar's 16 top margin, less the tray's 10 padding.
+sub(t, r"aPlacement\.translationY = WidgetPlacement\.dpDimension\(context, R\.dimen\.top_bar_height\) \+ 40;", "aPlacement.translationY = 41;")
+# The move / close tab buttons sit above the top bar.
+sub(W + "TopBarWidget.java", r"aPlacement\.translationY = WidgetPlacement\.dpDimension\(context, R\.dimen\.top_bar_window_margin\);", "aPlacement.translationY = 107;")
