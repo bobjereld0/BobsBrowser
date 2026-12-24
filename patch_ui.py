@@ -67,7 +67,8 @@ def button(i):
 downloads = re.search(r'<RelativeLayout(?:(?!<RelativeLayout).)*?@\+id/downloadsButton.*?</RelativeLayout>', src, re.S).group(0)
 inner = button("downloadsButton")
 downloads = re.sub(r'<com\.igalia\.wolvic\.ui\.views\.UIButton\s+android:id="@\+id/downloadsButton".*?/>', lambda m: inner, downloads, flags=re.S)
-status = re.sub(r'\s*android:layout_(width|height|alignStart|alignEnd|marginTop|marginBottom)="[^"]*"', '', status)
+opening = re.match(r"<RelativeLayout[^>]*>", status).group(0)
+status = re.sub(r'\s*android:layout_(width|height|alignStart|alignEnd|marginTop|marginBottom)="[^"]*"', '', opening) + status[len(opening):]
 status = status.replace('@drawable/tray_background_top', '@drawable/main_button').replace('<RelativeLayout', '<RelativeLayout\n android:layout_width="0dp"\n android:layout_weight="1"\n android:layout_height="@dimen/nav_button_size"\n android:layout_marginStart="40dp"\n android:layout_marginEnd="40dp"', 1)
 head = src[:src.index("<RelativeLayout")]
 parts = [button("addwindowButton"), button("tabsButton"), button("privateButton"), status, button("bookmarksButton"), downloads, button("extensionsButton"), button("settingsButton")]
@@ -131,3 +132,12 @@ mf = json.loads((h / "manifest.json").read_text())
 mf["version"] = "1.3"
 mf["content_scripts"][0]["js"] = ["content.js"]
 (h / "manifest.json").write_text(json.dumps(mf))
+
+# Android only reports a missing size when the app runs, so check it at build time.
+import xml.dom.minidom
+for name in [x, f]:
+    for el in xml.dom.minidom.parse(str(root / name)).getElementsByTagName("*"):
+        if el.tagName in ("layout", "data", "variable", "import", "include") or el.getAttribute("style"):
+            continue
+        if not (el.getAttribute("android:layout_width") and el.getAttribute("android:layout_height")):
+            raise SystemExit(f"{name}: {el.tagName} {el.getAttribute('android:id')} has no size")
